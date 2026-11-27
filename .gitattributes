@@ -1,0 +1,3 @@
+# keep patch files byte-exact: CRLF breaks `git am`
+*.patch -text
+*.cu -text
