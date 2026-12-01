@@ -84,6 +84,27 @@ ComfyUI **caches by exact prompt**. A warm re-run of the identical graph (same s
 in **2.0 s** without touching the GPU — a "measurement" that will convince you the card got 90× faster.
 Vary the seed (or any input) before timing anything.
 
+## Image-to-video: the pipeline that actually works
+
+Text-to-video at 4 steps invents its subject badly (a "brass key" came back as a toothed-less blob with
+no dust motes). Feeding a good still in fixes the identity half of the problem:
+
+| path | wall | sharpness | motion (0.4→1.6 s) |
+|---|---:|---:|---:|
+| T2V 4 step, 640×448, 33f | 176 s | 2.77 | 4.51 |
+| T2V 8 step | 258 s | 3.69 | 7.97 |
+| **I2V from SDXL 1024² still, 4 step** | **263 s** | 2.34 | **17.10** |
+
+I2V carries the still's composition, hydrant silhouette and background staging into every frame — a
+judge looking at frame 1 says it beats T2V on subject identity and composition, and loses on fine
+mechanical crispness (bonnet seams fused, side outlet reads as a disc, no bolts). The sharpness drop is
+partly arithmetic: the 1024² still gets resampled to 640×448 for the video model, so detail is thrown
+away before the first step runs.
+
+Motion is **3.8× larger** than T2V on the same frame pair, i.e. the camera move is real rather than
+implied. Recipe worth wiring into the factory: SDXL still (48 s) → Wan I2V (263 s) ≈ 5 min for a
+2-second clip that looks like your hero image.
+
 ## What this means for the factory
 
 The concept-image stage is priced at ~48 s per final 1024² image, and ~15 s of every run is overhead
