@@ -3,6 +3,26 @@
 Built because there was no Wan workflow anywhere in `~/ComfyUI/user/default/workflows/` — only
 SDXL/Qwen stills and the TRELLIS mesh lane. This is the graph that actually ran on sm_60.
 
+## The model's native operating point
+
+From the upstream repo (`quanhaol/Wan2.2-TI2V-5B-Turbo`): **121 frames at 24 fps, 1280×704, 4 steps,
+no CFG**. That is 5 seconds, and it is what the distilled weights were trained for. Anything shorter is
+under-using the model; anything with cfg > 1.0 is off-manifold.
+
+## The resolution knob is 2× what you think
+
+`WanImageToVideo` builds its latent at `height//8, width//8` (`comfy_extras/nodes_wan.py:46`), but the
+Wan 2.2 VAE ends with `nn.Upsample(scale_factor=(2.0, 2.0))` (`comfy/ldm/wan/vae2_2.py:34`), so the
+decoder runs at **16×**, not 8×. Verified with `ffprobe` on every clip produced here:
+
+| requested | actual output |
+|---|---|
+| 640×448 | 1280×896 |
+| 640×352 | 1280×704 ← the model's native 720p |
+
+So the "640×448" rows in older notes are 1280×896 renders. Budget VRAM against the **output** size.
+
+
 ## What it produces
 
 640×448, 33 frames (~2 s at 16 fps), 4 steps, cfg 1.0 — a coherent if soft clip. 176 s warm.

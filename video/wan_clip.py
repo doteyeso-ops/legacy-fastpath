@@ -18,9 +18,14 @@ TE = os.environ.get("WAN_TE", "umt5-xxl-encoder-Q4_K_M.gguf")
 VAE = os.environ.get("WAN_VAE", "wan2.2_vae.safetensors")
 
 
-def graph(prompt, neg, w, h, frames, steps, seed, prefix, fps):
+def graph(prompt, neg, w, h, frames, steps, seed, prefix, fps, tiled=False):
     # Wan's temporal VAE needs length = 4n+1
     frames = max(5, ((frames - 1) // 4) * 4 + 1)
+    decode = ({"class_type": "VAEDecodeTiled",
+               "inputs": {"samples": ["7", 0], "vae": ["3", 0], "tile_size": 256, "overlap": 64,
+                          "temporal_size": 32, "temporal_overlap": 8}}
+              if tiled else
+              {"class_type": "VAEDecode", "inputs": {"samples": ["7", 0], "vae": ["3", 0]}})
     return frames, {
         "1": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": UNET}},
         "2": {"class_type": "CLIPLoaderGGUF", "inputs": {"clip_name": TE, "type": "wan"}},
@@ -34,11 +39,10 @@ def graph(prompt, neg, w, h, frames, steps, seed, prefix, fps):
                                                    "latent_image": ["6", 2], "seed": int(seed), "steps": int(steps),
                                                    "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple",
                                                    "denoise": 1.0}},
-        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["7", 0], "vae": ["3", 0]}},
+        "8": decode,
         "9": {"class_type": "SaveWEBM", "inputs": {"images": ["8", 0], "filename_prefix": prefix,
                                                    "codec": "vp9", "fps": int(fps), "crf": 32}},
     }
-
 
 def main():
     ap = argparse.ArgumentParser()
@@ -49,13 +53,14 @@ def main():
     ap.add_argument("--frames", type=int, default=33)
     ap.add_argument("--steps", type=int, default=4)
     ap.add_argument("--seed", type=int, default=98765)
-    ap.add_argument("--fps", type=int, default=16)
+    ap.add_argument("--fps", type=int, default=24)
     ap.add_argument("--prefix", default="wan")
     ap.add_argument("--out", default=None)
     ap.add_argument("--timeout", type=int, default=2400)
+    ap.add_argument("--tiled", action="store_true", help="decode with VAEDecodeTiled (lower VRAM, longer clips)")
     a = ap.parse_args()
 
-    frames, g = graph(a.prompt, a.neg, a.width, a.height, a.frames, a.steps, a.seed, a.prefix, a.fps)
+    frames, g = graph(a.prompt, a.neg, a.width, a.height, a.frames, a.steps, a.seed, a.prefix, a.fps, a.tiled)
     body = json.dumps({"prompt": g, "client_id": "wan_cli"}).encode()
     req = urllib.request.Request(BASE + "/prompt", body, {"Content-Type": "application/json"})
     try:

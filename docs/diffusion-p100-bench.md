@@ -48,14 +48,127 @@ production path. Note the 832×1216 render also gives a portrait AR that SDXL's 
 
 ## Video — and this is the real find
 
-Wan2.2-TI2V-5B-Turbo Q4_K_M (3.3 GB) + umt5-xxl Q4_K_M encoder (3.5 GB) + wan2.2_vae, 640×448,
-**33 frames**, euler/simple, cfg 1.0.
+Wan2.2-TI2V-5B-Turbo Q4_K_M (3.3 GB) + umt5-xxl Q4_K_M encoder (3.5 GB) + wan2.2_vae, **requested**
+640×448, **33 frames**, euler/simple, cfg 1.0.
+
+> **The resolution knob is not what the node says it is.** `WanImageToVideo` builds its latent at
+> `height//8, width//8` (see `comfy_extras/nodes_wan.py:46`), but this VAE decodes at **16×** — so a
+> request for 640×448 comes back as **1280×896**, verified with `ffprobe` on every clip. Four times
+> the pixels the request implies, which is why VRAM peaks at 14.3 GB and why a 33-frame decode alone
+> costs ~90 s. Requesting 320×224 should yield a true 640×448 (untested at time of writing).
 
 | run | steps | wall | note |
 |---|---:|---:|---|
 | cold (models load) | 4 | 545 s | 3.3 GB UNet + 3.5 GB TE + video VAE |
-| warm | 4 | **176 s** | 5.3 s/frame |
-| warm | 8 | **258 s** | 7.8 s/frame |
+| warm, 33 frames | 4 | **176 s** | 5.3 s/frame |
+| warm, 33 frames | 8 | **258 s** | 7.8 s/frame |
+
+### Length sweep at 1280×896 (Q4_K_M, 4 steps, fixed seed each)
+
+| frames | seconds | s/frame | peak VRAM |
+|---:|---:|---:|---:|
+| 33 | 176 | 5.3 | 14.3 GB |
+| 49 | 275 | 5.6 | **15.9 GB** |
+| 65 | 388 | 6.0 | 15.9 GB |
+| 81 | 509 | 6.3 | 15.9 GB |
+
+Marginal cost is ~7 s/frame and VRAM pins at 15.9 of 16 GB from 49 frames upward — at **1280×896**
+the card is genuinely full. That is not the model's fault: 896 is 27 % taller than the 704 it was
+trained for, and every one of those pixels is paid for twice, once in sampling and once in decode.
+Going to the native 1280×704 is the cheapest VRAM anyone will ever buy here.
+
+### Native spec — 121 frames, 1280×704, 24 fps, 4 steps
+
+**It runs.** 121 frames, 24 fps, 1280×704 (request 640×352), 4 steps, cfg 1.0: **1320.9 s (22 min)**,
+peak 13.2 GB, 2.5 MB webm. Verified with `ffprobe` — 121 frames, `r_frame_rate=24/1`, 1280×704.
+
+Quality holds across the full five seconds, measured rather than eyeballed:
+
+| metric | first quarter | last quarter |
+|---|---:|---:|
+| sharpness | 3.10 | 2.97 (−4 %) |
+| frame-to-frame change | 5.78 | 7.73 |
+| mean brightness | 89.1 | 70.2 (−21 %) |
+
+No melt, no drift, hydrant structurally intact at the final frame. The 21 % darkening is the dusk
+prompt deepening as the camera pushes in, not degradation — but it is worth knowing that a bright
+prompt will end dimmer than it started.
+
+### The cost is superlinear in frames, and that is the open problem
+
+81 frames at 1280×896 costs 509 s; 121 frames at 1280×704 carries only 1.16× the latent volume but
+costs 2.6× the time. Something scales worse than the pixel count — the VAE decode, whose temporal
+attention is O(frames²). That is the next thing to fix: `VAEDecodeTiled`, or decoding in segments.
+
+### Where the time actually goes: sampling is already at the card's ceiling
+
+The one clean two-point measurement (33 frames, 4 vs 8 steps) gives **20.5 s per sampling step** and
+**94 s of fixed cost**. At 33 frames the latent is 9 × 80 × 56 = 40,320 tokens, so one step applies
+5e9 params to 40,320 tokens = **403 TFLOP**.
+
+> 403 TFLOP ÷ 20.5 s = **19.7 TFLOPS sustained** — against the P100's 18.7 TFLOPS fp16 peak.
+
+Sampling is not leaving anything on the table. The card is saturated; there is no kernel-level win
+waiting in the DiT. Extrapolating that 20.5 s/step by token count to the 121-frame case (109,120
+tokens) predicts ~222 s of sampling, which leaves **~1,100 s of the 1,321 s run — 83 % — in the VAE
+decode.** (Extrapolation, not a measurement: the step slope was measured at 33 frames only.)
+
+That reframes every optimisation question on this box:
+
+| stage | share of a long clip | bound by | can it be improved? |
+|---|---:|---|---|
+| DiT sampling | ~17 % | fp16 FLOPs, already ~peak | no |
+| VAE decode | ~83 % | temporal attention memory/compute | **yes — tiling, segmentation** |
+
+### Weight-level changes: what's left to try, and what isn't
+
+Checked directly rather than assumed:
+
+- **VAE dtype is already F16** (`wan2.2_vae.safetensors`: 196 tensors, all F16). The bf16-on-Pascal
+  theory — that an emulated bf16 decode was eating the time — is dead. `--fp16-vae` would be a no-op.
+- **The DiT is already Q4_K_M GGUF** (3.3 GB vs 10 GB fp16). Going to Q3 (2.4 GB) buys VRAM, not time;
+  going to Q8 costs time. Quantisation is not the lever here.
+- **Sampling runs at ~19.7 TFLOPS against an 18.7 peak**, so no weight surgery, pruning, or kernel
+  rewrite of the DiT can pay — the arithmetic units are already the binding constraint.
+
+The genuine lever left is **pixels**, because both stages pay for them: at an output of 640×448 instead
+of 1280×704 the decode has a quarter of the pixels to lift and the sampler a quarter of the tokens.
+For a 5-second clip that is the difference between ~22 minutes and roughly a fifth of that — the
+trade is a 720p master versus a 448p preview. (Measured next; treat as arithmetic until then.)
+
+### Tiled decode is the single best lever found
+
+Same 121-frame 1280×704 clip, same seed-independent settings, decode node swapped:
+
+| decode | wall | peak VRAM |
+|---|---:|---:|
+| `VAEDecode` | 1320.9 s | 13.2 GB |
+| `VAEDecodeTiled` (256 tile / 64 overlap, 32 temporal / 8 overlap) | **898.6 s** | **~6 GB** |
+
+**32 % faster and half the memory.** Since decode is ~83 % of a long clip, this is the most valuable
+finding of the day: 121 frames in 15 minutes, with enough headroom left to raise resolution.
+
+### Structural correctness: the honest failure
+
+A viewer's first complaint was that the hydrant is *deformed*, and they were right. Measured against
+what the prompt actually asked for, across three SDXL candidates (28 steps, cfg 5.5, hardware spelled
+out in the prompt):
+
+- side nozzles: stepped red protrusions, **no cap seam, no wrench lugs, no threads**
+- the requested "pentagonal operating nut": rendered as a decorative **acorn finial**
+- bolts: round brass bumps, unevenly spaced
+- chains: swagged between the outlet tips, i.e. attached where a hose couples — physically nonsense
+
+More steps do not help, because this is missing knowledge, not missing refinement: a 2.6B SDXL UNet
+does not know hydrant anatomy and invents plausible-looking metal.
+
+**Qwen-Image 2.1 (20B) does meaningfully better on the same prompt** — proper side nozzles with brass
+caps, correct symmetry, readable chain links, no duplicated outlets. Still not engineering-accurate
+(the top nut is undersized, the flange bolts are soft) but the difference is categorical: SDXL produces
+a melted approximation, Qwen produces a plausible hydrant that only fails under close inspection.
+
+So the quality pipeline is **Qwen-Image still → Wan I2V**, not text-to-video and not SDXL→I2V. The still
+carries the semantics; the video model only has to add motion.
 
 Fit `t = a + b·steps` over the two warm points: `b ≈ 20.5 s/step`, `a ≈ 94 s`. So **94 s of every
 clip is text-encode plus a 33-frame VAE decode**, and each sampling step costs 20.5 s. Peak VRAM
