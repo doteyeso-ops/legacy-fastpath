@@ -106,6 +106,8 @@ def main():
     ap.add_argument("--lora", default="lightx2v_i2v14b_480p_rank64.safetensors")
     ap.add_argument("--strength", type=float, default=1.0)
     ap.add_argument("--out", default="/tmp/chain/final.webm")
+    ap.add_argument("--fade", type=float, default=0.125,
+                    help="crossfade seconds at each seam (0.125 = 2 frames at 16fps; 0 disables)")
     ap.add_argument("--per-segment-timeout", type=int, default=1800)
     a = ap.parse_args()
 
@@ -133,12 +135,29 @@ def main():
         print(json.dumps({"segment": i, "seconds": round(secs, 1), "frames": frames,
                           "next_start": start_src}), flush=True)
 
-    listing = os.path.join(WORK, "list.txt")
-    with open(listing, "w") as f:
+    if a.fade and len(seg_files) > 1:
+        dur = frames / float(a.fps)
+        inputs = []
         for s in seg_files:
-            f.write("file '%s'\n" % s)
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0",
-                    "-i", listing, "-c", "copy", a.out], check=True)
+            inputs += ["-i", s]
+        filt, prev, combined = [], "0:v", dur
+        for i in range(1, len(seg_files)):
+            off = max(0.0, combined - a.fade)
+            out = "v%d" % i
+            filt.append("[%s][%d:v]xfade=transition=fade:duration=%.3f:offset=%.3f[%s]"
+                        % (prev, i, a.fade, off, out))
+            prev = out
+            combined = combined + dur - a.fade
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error"] + inputs +
+                       ["-filter_complex", ";".join(filt), "-map", "[%s]" % prev,
+                        "-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", a.out], check=True)
+    else:
+        listing = os.path.join(WORK, "list.txt")
+        with open(listing, "w") as f:
+            for s in seg_files:
+                f.write("file '%s'\n" % s)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0",
+                        "-i", listing, "-c", "copy", a.out], check=True)
 
     total_s = sum(times)
     out_seconds = len(seg_files) * frames / a.fps
