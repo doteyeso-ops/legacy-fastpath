@@ -46,13 +46,43 @@ move per prompt, versus SDXL's 2.6B. Output quality *is* higher (better concrete
 fewer soft edges at equal scrutiny), so it earns its place as the **hero-image** path, not the
 production path. Note the 832×1216 render also gives a portrait AR that SDXL's square default does not.
 
-## Video (in progress)
+## Video — and this is the real find
 
-Wan2.2-TI2V-5B-Turbo Q4_K_M (3.3 GB) + umt5-xxl Q4_K_M encoder + wan2.2_vae, 640×448, 33 frames,
-4 steps, euler/simple, cfg 1.0. First run exceeded 9 minutes wall (including model load of 3.3 GB UNet
-+ 3.5 GB text encoder + video VAE); GPU held at 100 % / 178 W / 14.3 GB throughout, so it is sampling,
-not hung. Peak VRAM 14.3 GB of 16 GB — a 5B video model at 640×448 is inside the card with ~1.7 GB to
-spare, which means resolution or length can go up only a little.
+Wan2.2-TI2V-5B-Turbo Q4_K_M (3.3 GB) + umt5-xxl Q4_K_M encoder (3.5 GB) + wan2.2_vae, 640×448,
+**33 frames**, euler/simple, cfg 1.0.
+
+| run | steps | wall | note |
+|---|---:|---:|---|
+| cold (models load) | 4 | 545 s | 3.3 GB UNet + 3.5 GB TE + video VAE |
+| warm | 4 | **176 s** | 5.3 s/frame |
+| warm | 8 | **258 s** | 7.8 s/frame |
+
+Fit `t = a + b·steps` over the two warm points: `b ≈ 20.5 s/step`, `a ≈ 94 s`. So **94 s of every
+clip is text-encode plus a 33-frame VAE decode**, and each sampling step costs 20.5 s. Peak VRAM
+14.3 GB of 16 GB at this resolution — there is ~1.7 GB of headroom, so resolution or length can go up
+only a little on the Q4 model (the Q3_K_M at 2.4 GB buys ~0.9 GB back).
+
+Quality, measured two ways rather than eyeballed:
+
+| clip | sharpness (mean |d/dy|) | frame-to-frame change | wall |
+|---|---:|---:|---:|
+| 4 step | 2.77 | 4.51 | 176 s |
+| 8 step | **3.69 (+33 %)** | 7.97 | 258 s |
+
+The 8-step clip is measurably sharper and carries more motion energy; on a single still the geometry
+gain is marginal (hydrant hardware still slightly fused, water still reads as a thin ribbon rather than
+pressurised spray), so the extra 82 s buys temporal development more than per-frame detail.
+
+**Bottom line for video: a 33-frame 640×448 clip is ~3 minutes warm.** That is a usable, repeatable
+video path on a P100 — the same card that cannot run SDXL faster than 48 s/image. The few-step
+accelerators on this box are all on the video side (Wan 2.2 5B Turbo, Minimax H3 4-step), which is
+where the format is young enough that a distilled model is still worth having.
+
+### Gotcha worth remembering
+
+ComfyUI **caches by exact prompt**. A warm re-run of the identical graph (same seed and all) returns
+in **2.0 s** without touching the GPU — a "measurement" that will convince you the card got 90× faster.
+Vary the seed (or any input) before timing anything.
 
 ## What this means for the factory
 
