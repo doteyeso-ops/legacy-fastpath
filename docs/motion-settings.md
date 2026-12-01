@@ -3,6 +3,24 @@
 Three independent research passes (Wan repo source, ComfyUI templates, Tencent's HunyuanVideo 1.5 README)
 all reach the same conclusion: we ran **base checkpoints with distilled-model settings**.
 
+## Measured: the distill path is the one that works
+
+Downloaded `Lightx2v/lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors` (704 MB) from
+`Kijai/WanVideo_comfy`, wired through `LoraLoaderModelOnly` → `ModelSamplingSD3(shift 5.0)` → `KSampler`.
+
+| profile | steps × passes | cfg | 33 frames @832×480 | motion |
+|---|---|---:|---:|---|
+| base, correct settings | 10 × 2 = 20 | 5.5 | ~40 min (est) | — |
+| **base + Lightx2v distill** | **4 × 1 = 4** | **1.0** | **398 s** | **real: pressure jet, cascade, splash** |
+
+The distilled run has a high-pressure jet leaving the right nozzle, water cascading down the barrel and
+over the base, and splash where it lands. Visible defects at 4 steps: the removed cap's chain still hangs
+from nothing, water pours through the screwed-on front cap, and the jet reads slightly smoke-like near the
+nozzle — the classic few-step distillation softness. Six steps or a second pass would clean that up at cost.
+
+**6.6 minutes for 2 seconds of 480p.** The gap to a 5-minute expectation is the 14B model versus the 5B
+turbo: 2.8× the parameters. There is no free lunch hiding in the settings.
+
 ## The rule that was being broken
 
 | weights | steps | cfg | what happens if you use the other recipe |
