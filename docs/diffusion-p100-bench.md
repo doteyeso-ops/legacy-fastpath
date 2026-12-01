@@ -170,6 +170,30 @@ a melted approximation, Qwen produces a plausible hydrant that only fails under 
 So the quality pipeline is **Qwen-Image still → Wan I2V**, not text-to-video and not SDXL→I2V. The still
 carries the semantics; the video model only has to add motion.
 
+### CORRECTION: decode is ~11% of a clip, not 83%
+
+A decode-only harness (latent → VAE → mux, no sampling at all) settles it:
+
+| decode of 121f / 1280×704 | wall |
+|---|---:|
+| `VAEDecode` (no tiling, idle card) | 102.1 s |
+| `VAEDecodeTiled` 256/64/32/8 | 117.9 s |
+
+Two corrections fall out of that:
+
+1. **Decode is ~102 s, not ~1,100 s.** The earlier 83 % figure was an extrapolation from a per-step slope
+   measured at 33 frames and it was wrong. The time is in **sampling**, which is expected once you count
+   attention: at 121 frames the latent is 109 k tokens and self-attention is O(T²), so attention overtakes
+   the 5 B-parameter linear term at long lengths. That is the real scaling law here.
+2. **Tiled decode is slower in isolation (117.9 vs 102.1 s) yet made the full run 32 % faster**
+   (898.6 vs 1320.9 s). The win was never decode speed — it was **VRAM pressure**: untitled decode pushes
+   peak to 13.2 GB on a 16 GB card, and the allocator pays for that during sampling. Freeing ~7 GB removed
+   the constraint. Tiling is a memory lever with a small time cost, not a speed lever.
+
+So the honest optimisation map is: **attention dominates at long sequence lengths, on a card whose only
+attention path is the slow math fallback.** Everything else — VAE dtype, quantisation, decode tiling — is
+second order.
+
 Fit `t = a + b·steps` over the two warm points: `b ≈ 20.5 s/step`, `a ≈ 94 s`. So **94 s of every
 clip is text-encode plus a 33-frame VAE decode**, and each sampling step costs 20.5 s. Peak VRAM
 14.3 GB of 16 GB at this resolution — there is ~1.7 GB of headroom, so resolution or length can go up
