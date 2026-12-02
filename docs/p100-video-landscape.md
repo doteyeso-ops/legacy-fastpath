@@ -252,3 +252,32 @@ a ratio with another config measured in the other state.
 32 frames, 832x480, 4 steps, same FLF2V path. Deriving the second anchor by cropping the first removes the
 mid-shot cut entirely, and it also removes a still-generation call from the budget. Optical flow rises to
 0.851 px/frame, which is the camera actually pushing in rather than the model jumping.
+
+## The answer to "which model is best", validated end to end
+
+RealVisXL keyframe (26.1 s) -> 1.15x crop -> Wan 2.1 FLF2V 4 steps (464.8 s) vs the same pipeline driven by a
+Z-Image keyframe (71 s -> 392.4 s):
+
+| keyframe source | segment wall | max delta | optical flow | sharpness |
+|---|---:|---:|---:|---:|
+| Z-Image-Turbo 8 steps | 392.4 s | 7.59 @30 | 0.851 | 4.06 |
+| **RealVisXL-v5 12 steps** | 464.8 s | **7.32 @30** | **1.070** | **4.68** |
+
+Both are cut-free (no mid-shot jump), but the SDXL keyframe carries **15 % more detail** into the animation
+and produces **26 % more camera movement** — the video model has more real structure to move. The 72 s of
+extra segment time is the price of animating a heavier starting frame; the keyframe itself is 45 s cheaper.
+
+**And the hardware survives.** A frame-20 review of the RealVisXL-driven push-in: chains still attached to
+the side caps, caps geometrically separate from the body, bolts coherent around both flanges, operating nut
+sharp. The video model softened fine edges but did not melt the topology. When the same shot was driven by
+a Z-Image keyframe whose chains already merged into the body, the animation inherited the defect.
+
+**So identity of the subject is decided at the still stage, not the video stage.** A deformed keyframe
+cannot be rescued by a better video model; a correct one is preserved by a mediocre one.
+
+Best pipeline on this card:
+
+    RealVisXL-v5, 12 steps, cfg 5, dpmpp_2m karras   -> 26 s per keyframe
+      centre-crop 1.15x for keyframe 2              -> 0 s
+      Wan 2.1 FLF2V Q3 + lightx2v LoRA, 4 steps     -> 465 s cold / ~392 s warm per 33 frames
+      2-frame crossfade between segments
