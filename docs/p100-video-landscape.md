@@ -216,3 +216,22 @@ it makes the image *softer*, not sharper. On a distilled CFG-free model the guid
 Mechanical correctness (chains, threads, distinct caps) is a model-priors limit, not a settings limit:
 Z-Image 6B cannot resolve it at any setting tested. That needs a detail pass (inpaint at higher steps with
 a stronger model) or a larger base model — not more CFG.
+
+## Still models on this card: SDXL RealVisXL beats Z-Image outright
+
+Same prompt, same seed, same 1024x1024, both warm with their model resident:
+
+| model | settings | wall (resident) | sharpness | hardware fidelity |
+|---|---|---:|---:|---|
+| **RealVisXL-v5 (SDXL, 2.6B)** | **12 steps, dpmpp_2m karras, cfg 5** | **24.1 s** | **5.15** | chains visibly routed, caps distinct, bolts plausible |
+| RealVisXL-v5 | 24 steps, same | 48 s (est. from 136.2 s incl. load) | 5.19 | no gain over 12 |
+| **Z-Image-Turbo (6B, CFG-free)** | **8 steps, cfg 1.0** | **70.8 s** | **4.54** | chains melt into the body, stacked front hardware |
+
+**Z-Image costs 3x the time for 12 % less detail and worse mechanics.** It wins on cinematic mood and on
+knowledge of newer concepts; it loses on the two things that matter for a keyframe that will be animated —
+hardware logic and edge detail. 12 steps is the SDXL knee (5.15 vs 5.19 at 24), so the cheap setting is the
+good one.
+
+**Operational trap: switching model families costs 60-90 s of reload.** Back-to-back re-runs measured
+123.1 s for Z-Image and 98.2 s for SDXL — the numbers above are only reachable when the same model stays
+resident. Batch all stills for one model, then all the video segments, instead of alternating.
