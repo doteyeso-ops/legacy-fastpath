@@ -71,3 +71,54 @@ The A14B is the interesting one, and not because it is "bigger": it is a **times
 token-routed one. One 14B expert runs per step and the other waits, so per-step compute is roughly that of
 a dense 14B while the model carries twice the parameters. Whether that is affordable on 31 GB of RAM with
 both experts in VRAM at once is exactly the question we measured.
+
+## Measured: Wan 2.2 I2V-A14B (27B MoE) on this box
+
+Weights: Q3_K_M per expert, 6.84 GB each (13.7 GB on disk), plus the matching lightx2v 4-step distill
+LoRA per expert. Driven as two `KSamplerAdvanced` stages (high-noise 0→2, low-noise 2→∞) exactly as the
+official ComfyUI template does, `cfg 1.0`, `euler`/`simple`, 832×480, 33 frames, same seed and source
+still as the Wan 2.1 baseline.
+
+| | Wan 2.1 14B Q4 | **Wan 2.2 A14B Q3 (27B)** |
+|---|---:|---:|
+| wall, warm | 408.4 s | **408.3 s (+0.0 %)** |
+| wall, cold (models from HDD) | — | 641.4 s |
+| VRAM peak | ~11 GB | 14.3 GB (both experts resident) |
+| host RAM | — | 13 GB used of 31, no swap |
+| **optical flow** (real displacement) | **0.322 px/frame** | **0.111 px/frame** |
+| frame-diff (includes noise) | 3.96 | 1.93 |
+| sharpness | 4.42 | 4.70 |
+| start-anchor error | 6.00 | 5.61 |
+
+**Three things this settles.**
+
+1. **A larger model is affordable.** 27B of parameters cost **nothing** in wall time versus the dense 14B,
+   because only one expert is live per step. The "bigger model needs offload and will be slow" intuition
+   does not apply to a timestep-switched MoE. Cold load from a spinning disk costs ~230 s once, then the
+   page cache serves it.
+2. **It is not automatically better.** Optical flow is the honest motion metric — frame differencing
+   counts sensor-like noise, and the 2.1 clip's "froth" inflates it. Measured properly, A14B moves
+   **2.9× less**: 0.111 vs 0.322 px/frame. The geometry, sharpness and anchoring are all slightly better;
+   the shot is calmer and reads as a thin trickle instead of a hard spray.
+3. **Neither shift nor LoRA strength recovers the motion.** Shift 8.0 (template value for the LoRA path in
+   the other 2.2 workflows): flow 0.133. LoRA strength 0.7: flow 0.085, i.e. *calmer still*. The calmness
+   is the distilled model's behaviour at 4 steps, not a mis-set dial.
+
+### Step count does not close the gap either
+
+| model | steps | wall | optical flow | sharpness |
+|---|---:|---:|---:|---:|
+| Wan 2.1 14B Q4 | 4 | 408.4 s | **0.322** | 4.42 |
+| Wan 2.1 14B Q4 | 6 | 552.4 s | **0.451** | 4.33 |
+| Wan 2.2 A14B Q3 (27B) | 4 | 408.3 s | 0.111 | 4.70 |
+| Wan 2.2 A14B Q3 (27B) | 6 | 538.4 s | 0.140 | 4.66 |
+
+Both models gain motion with steps, and A14B stays ~3x calmer at every step count while costing the same
+or slightly less. That is a **character difference, not a quality ranking**: A14B is the model for slow,
+controlled, well-anchored shots (product, architecture, portrait, deliberate camera moves); Wan 2.1 is the
+model for spray, splash, turbulence and anything that has to feel violent in the frame.
+
+So the practical rule on this box is: **A14B is the model to use when you want a clean, controlled,
+well-anchored shot at the same cost as 2.1 — not when you want violence in the frame.** For spray, splash
+and turbulence, Wan 2.1 14B at 4–6 steps remains the better tool.
+
