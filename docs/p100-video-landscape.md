@@ -172,3 +172,47 @@ frames it gives up and cuts.
 **Rule: consecutive beats must differ by one axis only.** Same subject, same lighting, same object count —
 change camera distance, or angle, but not several at once. A reliable way to enforce that is to derive
 keyframe N+1 from keyframe N (crop or slight reframe) rather than generating it from a fresh prompt.
+
+## Hardware tuning: what was available, and what was already maxed
+
+**Overclocking is not possible on this card.** Measured from `nvidia-smi -q -d CLOCK`:
+
+| | value |
+|---|---|
+| SM clock now | **1328 MHz** |
+| Max SM clock | **1328 MHz** |
+| Memory clock | 715 MHz (= max) |
+| Power limit | **250 W**, which is the max of the 125-250 W range |
+
+The GPU is already pinned at its ceiling, which is consistent with the 19.7 TFLOPS measured against an
+18.7 TFLOPS nominal peak. There is no voltage API for Tesla parts, so there is nothing to overclock *to*.
+
+**Undervolting = capping the power limit.** `nvidia-smi -pl 125..250` works, but every step down is a
+straight performance loss — it is a thermal/electricity choice, not a speed one.
+
+**One real configuration find:** the card is linked at **PCIe Gen3 x8 while the slot supports x16** —
+`LnkSta: Width x8 (downgraded)`, `LnkCap: Width x16`. `dmidecode` shows the P100 in `Slot2` (x16 physical,
+x8 electrical on this Dell board) while the x16 `Slot1` holds an AMD R7 250 display GPU. Swapping them
+would give x16. Expected gain: model-load and offload time only, not sampling, because sampling is
+compute-bound — seconds on an 8 GB load, not percent.
+
+**Already optimal, checked:** persistence mode was *disabled* and is now **enabled**; CPU governor
+`performance`; THP `madvise`; swappiness 10; 12 threads.
+
+## Z-Image-Turbo settings ladder: the defaults were already right
+
+1024x1024, same seed and prompt, negative prompt penalising melted chains / fused metal / duplicate
+hydrants:
+
+| config | wall (warm) | sharpness | verdict |
+|---|---:|---:|---|
+| **8 steps, cfg 1.0** | **70.8 s** | **4.54** | best on both axes — keep this |
+| 8 steps, cfg 1.5 | 136.6 s | 4.35 | removes duplicate hydrant, still melts chains |
+| 8 steps, cfg 2.5 | 136.6 s | 4.24 | no further gain |
+| 12 steps, cfg 1.5 | 201.2 s | 4.44 | more steps do not fix structure |
+
+**CFG above 1 costs exactly 2x** — a second forward pass per step, independent of the scale value — and
+it makes the image *softer*, not sharper. On a distilled CFG-free model the guidance axis is dead weight.
+Mechanical correctness (chains, threads, distinct caps) is a model-priors limit, not a settings limit:
+Z-Image 6B cannot resolve it at any setting tested. That needs a detail pass (inpaint at higher steps with
+a stronger model) or a larger base model — not more CFG.
