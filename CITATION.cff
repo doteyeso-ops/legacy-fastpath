@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "If you use these measurements or this kernel, cite the repository at the commit you built."
+title: "legacy-fastpath: measured sm_60 (Pascal) inference kernels and benchmarks"
+abstract: >-
+  A bit-plane lookup-table GEMV kernel for llama.cpp's K-quant block formats (Q3_K, Q4_K, Q5_K, Q6_K),
+  gated on CUDA compute capability 6.0 and used for batch-1 token generation. Measured on a Tesla
+  P100-PCIE-16GB: +45.1% dense decode on a 27B Q3_K model, +32.2% on an 8B Q4_K, +22.5% on a 1.7B Q5_K,
+  and approximately 0% on expert-routed MoE models. Also records null and negative results (CUDA graphs,
+  720p video, step caching) so they are not re-tested.
+type: software
+authors:
+  - name: "doteyeso-ops"
+    website: "https://github.com/doteyeso-ops"
+repository-code: "https://github.com/doteyeso-ops/legacy-fastpath"
+license: MIT
+keywords:
+  - llama.cpp
+  - cuda
+  - pascal
+  - sm_60
+  - quantization
+  - inference
+  - gemv
+  - lookup-table

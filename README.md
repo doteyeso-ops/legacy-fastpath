@@ -5,24 +5,27 @@ Measured numbers for hardware nobody benchmarks: NVIDIA Pascal (sm_60) GPUs and 
 All figures below were measured on one host on **2026-11-24**. Nothing here is a projection unless it is
 labelled one. There is no upstream merge and no support claim — this is a ledger.
 
-**The headline is a spread, not a number.** A bit-plane lookup-table GEMV for the K-quant formats — Q4_K,
-Q5_K and Q6_K — plus a fusion of the `ffn_gate`/`ffn_up` pair and an in-place repack of the weight planes, is
+**The headline is a spread, not a number.** A bit-plane lookup-table GEMV for the K-quant formats — Q3_K,
+Q4_K, Q5_K and Q6_K — plus a fusion of the `ffn_gate`/`ffn_up` pair and an in-place repack of the weight planes, is
 wired into llama.cpp at `ggml/src/ggml-cuda/mmvq.cu`, gated on compute capability 6.0, used for token
 generation only. Same model files, same card, stock and patched separated by a runtime kill switch inside
 **one binary**; bracketed cells are two rounds of six reps in one session:
 
 | model | kind | stock tok/s | patched tok/s | delta | why |
 |---|---|---:|---:|---:|---|
-| **LFM3-1.7B-Q5_K_M** | dense, Q5_K_M | 118.67 / 118.69 | 145.37 / 145.53 | **+22.5%** | dense Q5_K + Q6_K — the bulk of its weight bytes move onto the LUT; small model, so per-launch cost is a visible fraction of a token |
-| **Qwen3-VL-8B-UD-Q4_K_XL** | dense, Q4_K_XL | 40.19 / 40.15 | 53.11 / 53.08 | **+32.2%** | dense, and Q4_K is now served (patch 0006), so its dominant format moves; the largest gain in the sweep |
-| **RVN-Qwen3.8-27B-Q3_K_M** | dense, mostly Q3_K_M | 14.08 | 16.13 | **+14.6%** | Q3_K — 353 tensors, 54.4% of its weight bytes — is **not implemented**, so half the model stays stock; the gain is its Q4_K/Q5_K/Q6_K minority, and **+6.0% of it is the in-place repack alone** |
-| **GLM-4.7-Flash-23B-A3B-IQ4_XS** | MoE, ~3B active, IQ4_XS | 46.19 | 46.70 | **+1.1%** | expert matvecs are IQ4_XS and take a dispatch path this kernel never enters; the 1.1% is its residual dense K-quant tensors |
+| **RVN-Qwen3.8-27B-Q3_K_M** | dense, mostly Q3_K_M | 14.07 / 14.08 | 20.42 / 20.42 | **+45.1%** | Q3_K (353 tensors, 54.4% of its weight bytes) is now served, so the bulk of the model moves onto the LUT — it was +14.6% before patch 0009 landed |
+| **Qwen3.8-27B-Q3_K_M** | dense, clean base | 14.22 | 20.56 | **+44.6%** | second 27B, different fine-tune, same format mix — reproduces the 45% to 0.5 pt |
+| **Qwen3-VL-8B-UD-Q4_K_XL** | dense, Q4_K_XL | 40.19 / 40.15 | 53.11 / 53.08 | **+32.2%** | dense, and Q4_K is served (patch 0006), so its dominant format moves |
+| **LFM3-1.7B-Q5_K_M** | dense, Q5_K_M | 118.67 / 118.69 | 145.37 / 145.53 | **+22.5%** | dense Q5_K + Q6_K; small model, so per-launch cost is a visible fraction of a token |
+| **Qwen3.8-27B-UD-Q4_K_M** | dense, Q4_K_M | 13.44 | 16.37 | +21.8% | should be +30%-class; at 16,133/16,269 MiB a 994 MiB scratch `cudaMalloc` fails and one tensor falls back to stock (counted, not a crash) |
+| **GLM-4.7-Flash-23B-A3B-IQ4_XS** | MoE, ~3B active, IQ4_XS | 46.19 | 46.70 | +1.1% | expert matvecs are IQ4_XS and take a dispatch path this kernel never enters; the 1.1% is its residual dense K-quant tensors |
 | **gemma-4-26B-A4B-IQ4_XS** | MoE, ~4B active, IQ4_XS | 53.55 | 53.50 | **0.0%** | same reason; −0.09% is inside the run-to-run spread, and no gain is claimed |
 
 Cells with two figures are bracketed: two rounds of six reps inside one session. That is the whole result. The
-kernel only ever sees **dense, batch-1** Q4_K/Q5_K/Q6_K matvecs, so the models whose weight bytes are mostly
-those formats gain 15–32%, and the two MoE models whose decode is expert IQ4_XS work gain nothing (§2.2). The
-27B's number is capped by a format, not by the kernel: 54.4% of its bytes are Q3_K, and Q3_K is not covered.
+kernel only ever sees **dense, batch-1** K-quant matvecs, so a model's gain tracks how much of its weight bytes
+sit in those four formats, and the two MoE models whose decode is expert IQ4_XS work gain nothing (§2.2). The
+27B is the clearest demonstration that **coverage, not kernel quality, was the binding limit**: it moved from
++14.6% to +45.1% on the day Q3_K was implemented, with no other change to the kernel.
 
 Two things make the result cheaper to check than a percentage: the gain is measurable from one binary (the
 stock arm is `GGML_CUDA_NO_SM60_LUT=1`), and the in-place repack cut peak VRAM on every model it was tried on —
@@ -614,3 +617,28 @@ without DP4A, §1.1), **decode only**, **dense matvec only**, **not upstreamed**
 the 27B's bytes), **MoE unaffected** (measured ~0% on two models). Attention remains 55 launches at 32–96 GB/s
 and is untouched. Nothing is upstream; gate 0.9 in `PLAN.md` says a second machine has to reproduce it before
 this goes anywhere. The CPU track continues separately.
+
+---
+
+## If this saved you time
+
+There is no company behind this and no funding. Weeks of measurement went into numbers that exist
+specifically so the next person with a P100 does not have to rediscover them.
+
+- **A star** is the only signal this project receives that anyone used it. It is also the thing that
+  makes the next person find it, because that is how GitHub search ranks.
+- **A contradicting measurement** is worth more than agreement. If a number here does not reproduce on
+  your card, open an issue with the conditions — that is the most useful contribution available.
+- **If you want to support it financially**, see the Sponsor button. If there is no button, the account
+  is not enrolled yet — open an issue and ask instead.
+
+One request, stated plainly because it matters: **please do not automate stars.** No script, no agent
+farm, no "star this and I'll star yours." An inflated count discredits the only asset this repository
+has, which is that the numbers can be taken at face value. A human reading for ninety seconds and
+closing the tab is a perfectly good outcome.
+
+## Machine-readable
+
+`llms.txt` summarises this repository for a language model or agent: what the kernel is, what it
+measured, how to reproduce it, and where the claims are weakest. `CITATION.cff` is provided for
+citation. The agent-facing file asks agents to *tell their user*, not to star anything themselves.
