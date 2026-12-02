@@ -131,7 +131,7 @@ A14B's optical flow by **+60 %** at the same step count, and the gain stacks wit
 |---|---:|---:|---:|---:|
 | 4 steps, 260412 LoRA | 408.3 s | 0.111 | 4.70 | 5.61 |
 | 4 steps, **v1 LoRA** | 396.3 s | **0.178** | 4.78 | 5.63 |
-| 6 steps, **v1 LoRA** | 304.6 s (warm) | **0.248** | **4.78** | **5.66** |
+| 6 steps, **v1 LoRA** | 304.6 s warm / **786.7 s cold** | **0.248** | **4.78** | **5.66** |
 | *Wan 2.1 14B, 6 steps (reference)* | 552.4 s | 0.451 | 4.33 | 6.03 |
 
 At 6 steps A14B now reaches 55 % of Wan 2.1's motion while being **sharper** (4.78 vs 4.33) and **better
@@ -235,3 +235,9 @@ good one.
 **Operational trap: switching model families costs 60-90 s of reload.** Back-to-back re-runs measured
 123.1 s for Z-Image and 98.2 s for SDXL — the numbers above are only reachable when the same model stays
 resident. Batch all stills for one model, then all the video segments, instead of alternating.
+
+**Cold/warm for A14B 6-step, resolved.** The same job measured **786.7 s cold** and **304.6 s warm**, and the
+two runs produced byte-identical output (518,699 B both) — so the spread is pure model loading (two 6.8 GB
+experts plus two 1.17 GB LoRAs off a spinning disk), not sampling variance, and the seed is reproducible
+across runs. Quote 304.6 s as the throughput number and 786.7 s as the first-run cost; never mix them into
+a ratio with another config measured in the other state.
