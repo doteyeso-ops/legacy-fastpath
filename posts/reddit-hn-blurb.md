@@ -11,13 +11,13 @@ Link: `https://github.com/doteyeso-ops/legacy-fastpath`
 
 ## r/LocalLLaMA
 
-**Title:** +32% on an 8B, +22% on a 1.7B, 0% on two MoEs: a lookup-table kernel on a P100, and the spread is the point
+**Title:** +45% on a 27B, +32% on an 8B, 0% on two MoEs: a lookup-table kernel on a P100, and the spread is the point
 
 Six lines:
 
-1. On a Tesla P100 (sm_60, 2016), a bit-plane LUT GEMV for Q4_K/Q5_K/Q6_K plus a fused gate/up launch and in-place weight repacking, inside llama.cpp, from **one binary with a kill switch between arms**: dense 8B at Q4_K_XL **40.19/40.15 → 53.11/53.08 tok/s (+32.2%)**; dense 1.7B at Q5_K_M **118.67/118.69 → 145.37/145.53 (+22.5%)**; a Q3_K-dominated 27B **14.08 → 16.13 (+14.6%)**; two IQ4_XS MoEs **46.19 → 46.70 (+1.1%)** and **53.55 → 53.50 (0.0%)**. Six reps a run, bracketed. One host — not yet reproduced.
-2. The spread is the useful part. The kernel only sees dense batch-1 K-quant matvecs, so the models whose bytes are mostly those formats gain 15–32%; MoE expert matvecs are IQ4_XS on a dispatch path it never enters, hence ~0% measured twice; and the 27B is held back by **Q3_K, which is 353 tensors and 54.4% of its weight bytes and is not implemented**.
-3. What made the big model count: the plane layout is the same size as `block_qX_K`, so repacking **over the tensor itself** costs no extra memory. RVN-27B peak VRAM 16,267 → 14,367 MiB, Q4_K tensor coverage 59/122 → 122/122, worth **+6.0%** on that model alone; 8B 9,293 → 5,551 MiB with throughput neutral.
+1. On a Tesla P100 (sm_60, 2016), a bit-plane LUT GEMV for Q3_K/Q4_K/Q5_K/Q6_K plus a fused gate/up launch and in-place weight repacking, inside llama.cpp, from **one binary with a kill switch between arms**: a 27B at Q3_K_M **14.07/14.08 → 20.42/20.42 tok/s (+45.1%)**, dense 8B at Q4_K_XL **40.19/40.15 → 53.11/53.08 (+32.2%)**, dense 1.7B at Q5_K_M **118.67/118.69 → 145.37/145.53 (+22.5%)**, two IQ4_XS MoEs **46.19 → 46.70 (+1.1%)** and **53.55 → 53.50 (0.0%)**. Six reps a run, bracketed. One host — not yet reproduced.
+2. The spread is the useful part. The kernel only sees dense batch-1 K-quant matvecs, so a model's gain tracks how much of its weight bytes sit in those four formats — MoE expert matvecs are IQ4_XS on a dispatch path it never enters, hence ~0% measured twice. The 27B went **+14.6% → +45.1%** the day Q3_K landed, because Q3_K is 353 tensors and 54.4% of that model's weight bytes. Coverage, not kernel quality, was the binding limit both times.
+3. What made the big model count: the plane layout is the same size as `block_qX_K`, so repacking **over the tensor itself** costs no extra memory. RVN-27B peak VRAM 16,267 → 14,367 MiB, Q4_K tensor coverage 59/122 → 122/122; 8B 9,293 → 5,551 MiB with throughput neutral. The one case that still loses is UD-Q4_K_M at 16,133/16,269 MiB, where a 994 MiB scratch `cudaMalloc` fails and one tensor silently falls back to stock (+21.8% instead of the +30% class) — a counted fallback, not a crash.
 4. Quality, stated the way it was measured: `--chunks 4` perplexity is identical (32.0212) **because batched prefill never enters the LUT** — a null, not evidence. The decode path is `-b 1`: **29.5944 stock vs 29.5379 all-LUT, 0.19% apart**. 96 greedy tokens are byte-identical on the 8B and on 2 of 3 1.7B prompts; the 27B diverges around **token 55**, the 1.7B around **token 91** on some prompts, at fp32-summation-order near-ties.
 5. Kernel alone on the model's real Q5_K bytes: **505.6 GB/s vs 245.4 for a faithful scalar arm — 2.06×**, 87.3% of a pure-read ceiling. The 2.39× figure from the standalone harness is a microbenchmark on a simplified layout and is labelled as one.
 6. Why this card and not a P40: every other Pascal effort this month is on sm_61, which has DP4A. A P40 already runs dense decode at ~85% of its bandwidth, so their headroom is tens of percent. The P100 is the only Pascal generation without DP4A — that is why its baseline sits at 27.3% of bandwidth and why a lookup table wins here. Tables, flags, `-b 1` perplexity and commands to falsify all of it: `https://github.com/doteyeso-ops/legacy-fastpath`
@@ -52,9 +52,17 @@ readers without llama.cpp context will not know what Q4_K is:
   llama.cpp": 2.39× is 353.0 GB/s against 147.9 in a standalone harness on a simplified block layout, quoted
   here only with that label.
 - **Do not widen the scope in the title.** "32% faster local AI" is false: the path fires on dense
-  Q4_K/Q5_K/Q6_K only, two of the five models swept gain nothing, and Q3_K is not implemented. The titles name
-  the models and the card for that reason.
-- **Carry the single-host qualifier.** Until gate 0.9 closes, line 1 of each body says "one host, not yet
-  reproduced". Dropping it to save a clause is the same error as saying 2.39× was end-to-end.
+  Q3_K/Q4_K/Q5_K/Q6_K only and two of the five models swept gain nothing. The titles name the models and
+  the card for that reason.
+- **Never claim to be first.** We are not. Prior art as of writing:
+  `Kmic-68/llama.cpp` (`p100-optimizations`, 94★, 18 forks) — decode 1.86×, 3–4× with MTP, via
+  address-arithmetic and shared-memory staging of `x` in `mul_mat_vec_q`, i.e. a **different mechanism**
+  (no bit-plane LUT anywhere in their 9,460-line `OPTLOG.md`); `shinbunbun/llama-cpp-p100-patches` (68★)
+  — patch series with CI; `junkgpulab/llama.cpp-p100` — forks Kmic's kernels, 45 t/s on 2×P100 Q6_K with
+  MTP. Position ours as **a complementary lever that should compose with theirs**, because it replaces the
+  dp4a/float multiply with a table read where they optimised the multiply. Rebuttal-ready sentence:
+  "different mechanism, same bottleneck — theirs removes the address math, ours removes the multiply."
 - **Never quote `--chunks 4` perplexity as the correctness evidence.** It never enters the LUT. `-b 1` is the
-  decode-path number: 29.5944 vs 29.5379.
+  decode-path number: 29.5944 vs 29.5379, and Q3_K 6.4844 vs 6.4804.
+- **Carry the single-host qualifier.** Until it is independently reproduced, line 1 of each body says "one
+  host, not yet reproduced". Dropping it to save a clause is the same error as saying 2.39× was end-to-end.

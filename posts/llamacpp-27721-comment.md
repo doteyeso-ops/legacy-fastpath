@@ -68,24 +68,41 @@ Happy to share the full `llama-bench` output, the build flags, or the instrument
 to rerun it.
 
 **Postscript, separate work.** CUDA graphs are not the only sm_60 work with an answer here: a bit-plane LUT
-GEMV for the dense K-quant formats (Q4_K/Q5_K/Q6_K), gated to cc 6.0 and used for token generation only, plus a
+GEMV for the dense K-quant formats (Q3_K/Q4_K/Q5_K/Q6_K), gated to cc 6.0 and used for token generation only, plus a
 fusion of the `ffn_gate`/`ffn_up` pair and an in-place repack of the weight planes, gains the following on the
 same card. `llama-bench -p 512 -n 64 -ngl 99 -r 6`, stock and patched from one binary via a kill switch:
 
 | model | stock → patched tok/s | delta |
 |---|---|---:|
+| RVN-Qwen3.8-27B-Q3_K_M | 14.07/14.08 → 20.42/20.42 | **+45.1%** |
+| Qwen3.8-27B-Q3_K_M (clean base) | 14.22 → 20.56 | **+44.6%** |
 | Qwen3-VL-8B-UD-Q4_K_XL | 40.19/40.15 → 53.11/53.08 | **+32.2%** |
 | LFM3-1.7B-Q5_K_M | 118.67/118.69 → 145.37/145.53 | **+22.5%** |
-| RVN-Qwen3.8-27B-Q3_K_M | 14.08 → 16.13 | **+14.6%** |
+| Qwen3.8-27B-UD-Q4_K_M | 13.44 → 16.37 | +21.8% (one tensor falls back, see below) |
 | GLM-4.7-Flash-23B-A3B-IQ4_XS | 46.19 → 46.70 | +1.1% |
 | gemma-4-26B-A4B-IQ4_XS | 53.55 → 53.50 | 0.0% |
 
-The spread is format coverage, not noise: the kernel only reaches dense batch-1 K-quant matvecs, the two MoE
-models route expert `IQ4_XS` work elsewhere, and the 27B is 54.4% Q3_K by weight bytes, a format this series
-does not implement. On quality: `--chunks 4` perplexity is identical (32.0212 ± 3.50393) but that setting never
-enters the LUT, so it is a null; the decode path at `-b 1` is 29.5944 stock vs 29.5379 all-LUT, **0.19% apart**.
-96 greedy tokens are byte-identical on the 8B and on 2 of 3 1.7B prompts; the 27B diverges around token 55 and
-the 1.7B around token 91 on some prompts, at fp32-summation-order near-ties.
+The spread is format and residency, not noise. The gain tracks how much of a model's weight bytes are in a
+format the kernel covers — which is now all four dense K-quants, so the 27B moved from +14.6% to +45.1% when
+Q3_K landed (it is 54.4% Q3_K by weight bytes). The two MoE models route expert `IQ4_XS` work elsewhere and
+stay flat, which is the expected shape rather than a defect. The UD-Q4_K_M case at +21.8% is the one
+interesting failure: at 16,133/16,269 MiB the scratch `cudaMalloc(1042944000)` fails and one 994 MiB tensor
+silently drops to the stock path — a counted fallback rather than a crash, but it costs that model the delta
+it should have had.
 
-So the graph null above is one result on one card, not a verdict on sm_60 — and the format coverage, not the
-kernel's ceiling, is where the remaining gain is.
+On quality: `--chunks 4` perplexity is identical (32.0212 ± 3.50393) but that setting never enters the LUT, so
+it is a null; the decode path at `-b 1` is 29.5944 stock vs 29.5379 all-LUT, **0.19% apart**, and on Q3_K
+6.4844 → 6.4804. 96 greedy tokens are byte-identical on the 8B; the 27B diverges around token 55 and the 1.7B
+around token 91 on some prompts, at fp32-summation-order near-ties. A checksum mode
+(`GGML_CUDA_SM60_LUT_CHECK`) compares the LUT against a rebuilt stock launch over 1,341 dispatches: worst
+maxabs 3.05e-05, `nbad 0`.
+
+Two things I would flag to anyone picking this up, because they cost us days:
+
+- **The `GGML_CUDA_NO_SM60_*` switches test `getenv(..) != nullptr`, so an empty value also disables them.**
+  Our first A/B showed 0% gain because both arms were silently stock. Use `env -u VAR` to enable, not `VAR=`.
+- **In-place repack is what makes the 27B fit.** Without it the LUT planes double that model's VRAM
+  (16,267 → 14,367 MiB with it) and the largest quantized tensors fall back.
+
+So the graph null above is one result on one card, not a verdict on sm_60 — and format coverage plus scratch
+residency, not the kernel's ceiling, is where the remaining gain is.
