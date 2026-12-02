@@ -148,3 +148,27 @@ same-state runs before quoting a ratio.
 anchors collapse — start-anchor error 5.96 → **12.11**, end 5.30 → 9.91, sharpness 4.10 → 3.67. Reusing a
 previous step's output directly contradicts returning to an exact frame at t=0 and t=1. Fine for
 unanchored t2v; not usable for our first/last-frame pipeline.
+
+## Directed chain, end to end: works, with one hard rule
+
+First full run of `video/directed_chain.py` with Z-Image keyframes (3 beats, 2 segments, 832x480, 4 steps,
+2-frame crossfade). Total **960.9 s for 4.00 s of video = 240 s per video-second**, against 194.6 for blind
+i2v chaining — a 23 % premium for camera control.
+
+Per-stage timings: keyframes 118.1 / 96.1 / 58.0 s (Z-Image warms up as it stays resident), segments
+574.7 s (cold, model load) then 386.2 s (warm). The 188 s spread between the two segments is model loading,
+not sampling — quote the warm number.
+
+**The seam the crossfade had to fix was fine:** deltas around the join were 6.63 / 4.42 / 7.10, i.e. inside
+normal motion. The crossfade does its job.
+
+**But a much bigger cut appeared at frame 10** — delta **37.91**, five times the seam. A frame review
+confirms it is a hard cut to a different composition: the hydrant jumps forward-left and a second hydrant
+appears. The cause is the anchors, not the sampler: keyframe 0 was a wide shot and keyframe 1 was a close-up
+with different lighting *and a different number of hydrants in frame*. FLF2V interpolates between two frames
+it is given — it does not invent a camera path between unrelated compositions, so at some point in the 33
+frames it gives up and cuts.
+
+**Rule: consecutive beats must differ by one axis only.** Same subject, same lighting, same object count —
+change camera distance, or angle, but not several at once. A reliable way to enforce that is to derive
+keyframe N+1 from keyframe N (crop or slight reframe) rather than generating it from a fresh prompt.

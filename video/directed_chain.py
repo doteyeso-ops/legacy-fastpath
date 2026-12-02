@@ -56,19 +56,20 @@ def grab(im, out):
 
 
 def still_graph(prompt, neg, seed, w, h):
+    # Z-Image-Turbo: 6B, CFG-free (one forward per step), 8 steps. Measured 70.8 s at 1024^2 warm,
+    # 79.8 s at 832x1216 -- ~1.5x faster than Qwen-Image 2.1 turbo at equal pixels.
     return {
-        "1": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": "qwen-image-2.1-turbo-Q4_K_M.gguf"}},
-        "2": {"class_type": "CLIPLoaderGGUF", "inputs": {"clip_name": "Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf", "type": "qwen_image"}},
-        "3": {"class_type": "VAELoader", "inputs": {"vae_name": "qwen_image_2.1_vae_bf16.safetensors"}},
-        "4": {"class_type": "TextEncodeQwenImage21",
-              "inputs": {"clip": ["2", 0], "vae": ["3", 0], "prompt": prompt, "negative_prompt": neg,
-                         "resolution": 1024}},
-        "5": {"class_type": "EmptyLatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}},
-        "6": {"class_type": "KSampler", "inputs": {"model": ["1", 0], "positive": ["4", 0], "negative": ["4", 1],
-                                                   "latent_image": ["5", 0], "seed": seed, "steps": 10, "cfg": 1.0,
-                                                   "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}},
-        "7": {"class_type": "VAEDecode", "inputs": {"samples": ["6", 0], "vae": ["3", 0]}},
-        "8": {"class_type": "SaveImage", "inputs": {"images": ["7", 0], "filename_prefix": "beat"}},
+        "1": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": "z_image_turbo-Q8_0.gguf"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_4b_fp8_mixed.safetensors", "type": "lumina2"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": "ae.safetensors"}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt + ", not " + neg, "clip": ["2", 0]}},
+        "5": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}},
+        "6": {"class_type": "EmptySD3LatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}},
+        "7": {"class_type": "KSampler", "inputs": {"model": ["1", 0], "positive": ["4", 0], "negative": ["5", 0],
+                                                   "latent_image": ["6", 0], "seed": seed, "steps": 8, "cfg": 1.0,
+                                                   "sampler_name": "res_multistep", "scheduler": "simple", "denoise": 1.0}},
+        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["7", 0], "vae": ["3", 0]}},
+        "9": {"class_type": "SaveImage", "inputs": {"images": ["8", 0], "filename_prefix": "beat"}},
     }
 
 
@@ -135,7 +136,9 @@ def main():
             keys.append(p)
             print(json.dumps({"keyframe": i, "reused": a.start}), flush=True)
             continue
-        pid, err = post(still_graph(beat, a.neg, a.seed + i, 1216, 928), "beat")
+        sw = 1216
+        sh = max(64, int(round(sw * a.height / a.width / 8)) * 8)
+        pid, err = post(still_graph(beat, a.neg, a.seed + i, sw, sh), "beat")
         if err:
             print(json.dumps({"keyframe": i, "error": err})); return 1
         secs, files, st = wait(pid, 1800)
