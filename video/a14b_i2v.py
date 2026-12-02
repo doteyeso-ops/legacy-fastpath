@@ -36,7 +36,7 @@ def build(a, img_name):
                          "width": a.width, "height": a.height, "length": a.frames, "batch_size": 1,
                          "clip_vision_output": ["5", 0], "start_image": ["3", 0]}},
         "9": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": HI}},
-        "10": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["9", 0], "lora_name": LORA_HI, "strength_model": a.lora_strength}},
+        "10": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["9", 0], "lora_name": a.lora_hi, "strength_model": a.lora_strength}},
         "11": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["10", 0], "shift": a.shift}},
         "12": {"class_type": "KSamplerAdvanced",
                "inputs": {"model": ["11", 0], "positive": ["8", 0], "negative": ["8", 1], "latent_image": ["8", 2],
@@ -44,7 +44,7 @@ def build(a, img_name):
                           "sampler_name": a.sampler, "scheduler": sched,
                           "start_at_step": 0, "end_at_step": a.split, "return_with_leftover_noise": "enable"}},
         "13": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": LO}},
-        "14": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["13", 0], "lora_name": LORA_LO, "strength_model": a.lora_strength}},
+        "14": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["13", 0], "lora_name": a.lora_lo, "strength_model": a.lora_strength}},
         "15": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["14", 0], "shift": a.shift}},
         "16": {"class_type": "KSamplerAdvanced",
                "inputs": {"model": ["15", 0], "positive": ["8", 0], "negative": ["8", 1], "latent_image": ["12", 0],
@@ -78,6 +78,8 @@ def main():
     ap.add_argument("--crf", type=int, default=30)
     ap.add_argument("--seed", type=int, default=7001)
     ap.add_argument("--lora-strength", type=float, default=1.0)
+    ap.add_argument("--lora-hi", default=LORA_HI)
+    ap.add_argument("--lora-lo", default=LORA_LO)
     ap.add_argument("--timeout", type=int, default=5400)
     a = ap.parse_args()
 

@@ -122,3 +122,29 @@ So the practical rule on this box is: **A14B is the model to use when you want a
 well-anchored shot at the same cost as 2.1 — not when you want violence in the frame.** For spray, splash
 and turbulence, Wan 2.1 14B at 4–6 steps remains the better tool.
 
+## Update: the LoRA revision was worth more than any kernel
+
+Swapping the 260412 distill LoRAs for the official `v1` pair (the ones the ComfyUI template names) lifted
+A14B's optical flow by **+60 %** at the same step count, and the gain stacks with steps:
+
+| A14B config | wall | optical flow | sharpness | anchor |
+|---|---:|---:|---:|---:|
+| 4 steps, 260412 LoRA | 408.3 s | 0.111 | 4.70 | 5.61 |
+| 4 steps, **v1 LoRA** | 396.3 s | **0.178** | 4.78 | 5.63 |
+| 6 steps, **v1 LoRA** | 304.6 s (warm) | **0.248** | **4.78** | **5.66** |
+| *Wan 2.1 14B, 6 steps (reference)* | 552.4 s | 0.451 | 4.33 | 6.03 |
+
+At 6 steps A14B now reaches 55 % of Wan 2.1's motion while being **sharper** (4.78 vs 4.33) and **better
+anchored** (5.66 vs 6.03). Lesson: on this card a weights revision beat every kernel experiment in the
+series — check the LoRA revision before optimising anything.
+
+**Measurement caveat, stated plainly:** the wall numbers above mix cold and warm states. 304.6 s for six
+steps cannot be slower than 396.3 s for four unless model loading dominated the earlier figure. Compare
+same-state runs before quoting a ratio.
+
+## Cache nodes: measured, rejected for anchored video
+
+`EasyCache` (native, `reuse_threshold` 0.2, 8 steps, FLF2V): **722.4 s vs 792.5 s** (8.8 % faster), but the
+anchors collapse — start-anchor error 5.96 → **12.11**, end 5.30 → 9.91, sharpness 4.10 → 3.67. Reusing a
+previous step's output directly contradicts returning to an exact frame at t=0 and t=1. Fine for
+unanchored t2v; not usable for our first/last-frame pipeline.
