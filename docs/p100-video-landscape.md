@@ -241,3 +241,14 @@ two runs produced byte-identical output (518,699 B both) — so the spread is pu
 experts plus two 1.17 GB LoRAs off a spinning disk), not sampling variance, and the seed is reproducible
 across runs. Quote 304.6 s as the throughput number and 786.7 s as the first-run cost; never mix them into
 a ratio with another config measured in the other state.
+
+**The one-axis rule, verified.** Same pipeline, two constructions of the two anchors:
+
+| anchor pair | how keyframe 2 was made | max frame delta, mid-shot |
+|---|---|---:|
+| multi-axis (different prompt) | regenerated: new framing + lighting + extra hydrant | **37.91** at frame 10 — a hard cut |
+| **single-axis (push-in)** | **1.15x centre crop of keyframe 1** | **7.59** at frame 30 — the anchor arriving, no cut |
+
+32 frames, 832x480, 4 steps, same FLF2V path. Deriving the second anchor by cropping the first removes the
+mid-shot cut entirely, and it also removes a still-generation call from the budget. Optical flow rises to
+0.851 px/frame, which is the camera actually pushing in rather than the model jumping.
